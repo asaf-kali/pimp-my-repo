@@ -2,7 +2,7 @@
 
 import json
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -22,6 +22,11 @@ if TYPE_CHECKING:
 @pytest.fixture
 def ruff_boost(boost_tools: BoostTools) -> RuffBoost:
     return RuffBoost(boost_tools, RunConfig())
+
+
+@pytest.fixture
+def strict_ruff_boost(boost_tools: BoostTools) -> RuffBoost:
+    return RuffBoost(boost_tools, RunConfig(strict=True))
 
 
 @pytest.fixture
@@ -490,6 +495,30 @@ def test_ruff_config_ignores_era001(mock_repo: RepositoryController, ruff_boost:
     ruff_boost.tools.pyproject.write(data)
     content = (mock_repo.path / "pyproject.toml").read_text()
     assert "ERA001" in content
+
+
+def _lint_config(boost: RuffBoost, pyproject: str) -> dict[str, Any]:
+    boost.tools.pyproject.repo_path.joinpath("pyproject.toml").write_text(pyproject)
+    data = boost._ensure_ruff_config(boost.tools.pyproject.read())  # noqa: SLF001
+    return data["tool"]["ruff"]["lint"].unwrap()  # type: ignore[no-any-return]
+
+
+def test_ruff_config_relaxed_by_default(ruff_boost: RuffBoost) -> None:
+    lint = _lint_config(ruff_boost, "[project]\nname = 'test'\n")
+    assert lint["ignore"] == ["ERA001", "RUF100", "COM812", "ISC001", "D", "CPY001"]
+    assert lint["per-file-ignores"] == {"**/tests/**": ["S101", "PLR2004"], "**/test_*.py": ["S101", "PLR2004"]}
+
+
+def test_ruff_config_relaxed_merges_existing_per_file_ignores(ruff_boost: RuffBoost) -> None:
+    pyproject = '[tool.ruff.lint.per-file-ignores]\n"**/tests/**" = ["S101", "INP001"]\n'
+    lint = _lint_config(ruff_boost, pyproject)
+    assert lint["per-file-ignores"]["**/tests/**"] == ["S101", "INP001", "PLR2004"]
+
+
+def test_ruff_config_strict_keeps_all_rules(strict_ruff_boost: RuffBoost) -> None:
+    lint = _lint_config(strict_ruff_boost, "[project]\nname = 'test'\n")
+    assert lint["ignore"] == ["ERA001", "RUF100", "COM812", "ISC001", "D203", "D212"]
+    assert "per-file-ignores" not in lint
 
 
 def test_ruff_config_sets_line_length(mock_repo: RepositoryController, ruff_boost: RuffBoost) -> None:

@@ -12,5 +12,6 @@ if TYPE_CHECKING:
 @dataclass
 class RunConfig:
     skip_config: bool = False
+    strict: bool = False
     branch: str | None = None
     repo_path: Path | None = None

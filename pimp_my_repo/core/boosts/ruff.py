@@ -28,6 +28,17 @@ _RUFF_DEPRECATED_KEY_RE = re.compile(r"^\s+-\s+'([^']+)'\s+->\s+'lint\.[^']+'", 
 #   Both codes are added to ruff's ignore list in the config instead.
 _UNSUPPRESSIBLE_CODES: frozenset[str] = frozenset({"ERA001", "RUF100"})
 
+# Always ignored (see _ensure_ruff_config for why each is needed).
+_BASE_IGNORES = ["ERA001", "RUF100", "COM812", "ISC001"]
+# Strict mode keeps the docstring rules, so pick one of each conflicting pair explicitly.
+_STRICT_IGNORES = ["D203", "D212"]
+# Default (non-strict) mode: rules that mostly add noise to a suppression baseline.
+# D: docstrings everywhere; CPY001: copyright header in every file.
+_RELAXED_IGNORES = ["D", "CPY001"]
+# Default (non-strict) mode: rules that don't fit test code (assert, magic values in assertions).
+_RELAXED_TEST_GLOBS = ["**/tests/**", "**/test_*.py"]
+_RELAXED_TEST_IGNORES = ["S101", "PLR2004"]
+
 
 class ViolationLocation(NamedTuple):
     """A single violation location: file path and line number."""
@@ -168,12 +179,14 @@ class RuffBoost(Boost):
         # RUF100: "unused noqa" fires on pre-existing `
         #   inline `# no-qa: RUF100` doesn't suppress it → oscillation loop.
         # COM812, ISC001: conflict with ruff formatter, causing format/check oscillation.
-        # D203, D212: incompatible with D211/D213 (ruff picks one but warns; be explicit).
+        # D203, D212 (strict only): incompatible with D211/D213 (ruff picks one but warns; be explicit).
         ignore_array = array()
         ignore_array.multiline(True)  # noqa: FBT003
-        for code in ["ERA001", "RUF100", "COM812", "ISC001", "D203", "D212"]:
+        for code in _BASE_IGNORES + (_STRICT_IGNORES if self.strict else _RELAXED_IGNORES):
             ignore_array.append(code)
         lint_section["ignore"] = ignore_array
+        if not self.strict:
+            _add_per_file_ignores(lint_section, globs=_RELAXED_TEST_GLOBS, codes=_RELAXED_TEST_IGNORES)
         return data
 
     def _parse_ruff_output(self, result: CommandResult) -> ViolationsByLocation:
@@ -346,3 +359,13 @@ def _merge_noqa(*, raw_line: str, codes: ErrorCodes) -> str:
     if previous_comments:
         return f"{code}  {previous_comments}  {new_noqa}{eol}"
     return f"{code}  {new_noqa}{eol}"
+
+
+def _add_per_file_ignores(lint_section: Any, *, globs: list[str], codes: list[str]) -> None:  # noqa: ANN401
+    """Merge ``codes`` into [tool.ruff.lint.per-file-ignores] for each glob, keeping existing entries."""
+    if "per-file-ignores" not in lint_section:
+        lint_section["per-file-ignores"] = table()
+    per_file: Any = lint_section["per-file-ignores"]
+    for glob in globs:
+        existing = list(per_file.get(glob, []))
+        per_file[glob] = existing + [code for code in codes if code not in existing]

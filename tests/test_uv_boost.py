@@ -1047,33 +1047,33 @@ def mock_resolve_requires_python() -> Generator[mock.MagicMock]:
 
 
 @pytest.fixture
-def mock_try_lock_and_sync(uv_boost: UvBoost) -> Generator[mock.MagicMock]:
-    with mock.patch.object(uv_boost, "_try_lock_and_sync", return_value=True) as m:
+def mock_try_lock(uv_boost: UvBoost) -> Generator[mock.MagicMock]:
+    with mock.patch.object(uv_boost, "_try_lock", return_value=True) as m:
         yield m
 
 
 @pytest.fixture
-def mock_lock_and_sync(uv_boost: UvBoost) -> Generator[mock.MagicMock]:
-    with mock.patch.object(uv_boost, "_lock_and_sync") as m:
+def mock_lock(uv_boost: UvBoost) -> Generator[mock.MagicMock]:
+    with mock.patch.object(uv_boost, "_lock") as m:
         yield m
 
 
 def test_lock_skips_detection_if_requires_python_already_set(
     mock_repo: RepositoryController,
     uv_boost: UvBoost,
-    mock_lock_and_sync: mock.MagicMock,
+    mock_lock: mock.MagicMock,
 ) -> None:
     mock_repo.write_file("pyproject.toml", '[project]\nname = "x"\nrequires-python = ">=3.9,<3.10"\n')
     with patch("pimp_my_repo.core.boosts.uv.uv.resolve_requires_python") as mock_resolve:
         uv_boost._lock_with_requires_python()  # noqa: SLF001
         mock_resolve.assert_not_called()
-    mock_lock_and_sync.assert_called_once()
+    mock_lock.assert_called_once()
 
 
 def test_lock_adds_upper_bound_to_bare_requires_python(
     mock_repo: RepositoryController,
     uv_boost: UvBoost,
-    mock_lock_and_sync: mock.MagicMock,
+    mock_lock: mock.MagicMock,
 ) -> None:
     mock_repo.write_file("pyproject.toml", '[project]\nname = "x"\nrequires-python = ">=3.9"\n')
     with patch("pimp_my_repo.core.boosts.uv.uv.resolve_requires_python") as mock_resolve:
@@ -1081,61 +1081,61 @@ def test_lock_adds_upper_bound_to_bare_requires_python(
         mock_resolve.assert_not_called()
     content = (mock_repo.path / "pyproject.toml").read_text()
     assert 'requires-python = ">=3.9,<3.10"' in content
-    mock_lock_and_sync.assert_called_once()
+    mock_lock.assert_called_once()
 
 
 def test_lock_leaves_existing_upper_bound_unchanged(
     mock_repo: RepositoryController,
     uv_boost: UvBoost,
-    mock_lock_and_sync: mock.MagicMock,
+    mock_lock: mock.MagicMock,
 ) -> None:
     mock_repo.write_file("pyproject.toml", '[project]\nname = "x"\nrequires-python = ">=3.9,<3.12"\n')
     with patch("pimp_my_repo.core.boosts.uv.uv.resolve_requires_python"):
         uv_boost._lock_with_requires_python()  # noqa: SLF001
     content = (mock_repo.path / "pyproject.toml").read_text()
     assert 'requires-python = ">=3.9,<3.12"' in content
-    mock_lock_and_sync.assert_called_once()
+    mock_lock.assert_called_once()
 
 
 def test_lock_skips_requires_python_when_no_version_detected(
     mock_repo: RepositoryController,
     uv_boost: UvBoost,
-    mock_lock_and_sync: mock.MagicMock,
+    mock_lock: mock.MagicMock,
 ) -> None:
     mock_repo.write_file("pyproject.toml", '[project]\nname = "x"\n')
     with patch("pimp_my_repo.core.boosts.uv.uv.resolve_requires_python", return_value=None):
         uv_boost._lock_with_requires_python()  # noqa: SLF001
     content = (mock_repo.path / "pyproject.toml").read_text()
     assert "requires-python" not in content
-    mock_lock_and_sync.assert_called_once()
+    mock_lock.assert_called_once()
 
 
 def test_lock_sets_requires_python_on_first_success(
     mock_repo: RepositoryController,
     uv_boost: UvBoost,
     mock_resolve_requires_python: mock.MagicMock,  # noqa: ARG001
-    mock_try_lock_and_sync: mock.MagicMock,
+    mock_try_lock: mock.MagicMock,
 ) -> None:
     mock_repo.write_file("pyproject.toml", '[project]\nname = "x"\n')
-    mock_try_lock_and_sync.return_value = True
+    mock_try_lock.return_value = True
 
     uv_boost._lock_with_requires_python()  # noqa: SLF001
 
     content = (mock_repo.path / "pyproject.toml").read_text()
     assert 'requires-python = ">=3.8,<3.9"' in content
-    mock_try_lock_and_sync.assert_called_once()
+    mock_try_lock.assert_called_once()
 
 
 def test_lock_searches_down_on_failure(
     mock_repo: RepositoryController,
     uv_boost: UvBoost,
     mock_resolve_requires_python: mock.MagicMock,  # noqa: ARG001
-    mock_try_lock_and_sync: mock.MagicMock,
+    mock_try_lock: mock.MagicMock,
 ) -> None:
     mock_repo.write_file("pyproject.toml", '[project]\nname = "x"\n')
     # Detected is 3.8 (from mock_resolve_requires_python), fails.
     # Search from max down: first attempt succeeds.
-    mock_try_lock_and_sync.side_effect = [False, True]
+    mock_try_lock.side_effect = [False, True]
 
     with patch("pimp_my_repo.core.boosts.uv.uv._MAX_PYTHON_MINOR", 10):
         uv_boost._lock_with_requires_python()  # noqa: SLF001
@@ -1144,17 +1144,17 @@ def test_lock_searches_down_on_failure(
     # After detected 3.8 fails, searches 3.10 (max) → succeeds
     expected_attempts = 2
     assert 'requires-python = ">=3.10,<3.11"' in content
-    assert mock_try_lock_and_sync.call_count == expected_attempts
+    assert mock_try_lock.call_count == expected_attempts
 
 
 def test_lock_removes_requires_python_when_all_versions_fail(
     mock_repo: RepositoryController,
     uv_boost: UvBoost,
-    mock_lock_and_sync: mock.MagicMock,
-    mock_try_lock_and_sync: mock.MagicMock,
+    mock_lock: mock.MagicMock,
+    mock_try_lock: mock.MagicMock,
 ) -> None:
     mock_repo.write_file("pyproject.toml", '[project]\nname = "x"\n')
-    mock_try_lock_and_sync.return_value = False
+    mock_try_lock.return_value = False
     with (
         patch("pimp_my_repo.core.boosts.uv.uv.resolve_requires_python", return_value=">=3.8"),
         patch("pimp_my_repo.core.boosts.uv.uv._MAX_PYTHON_MINOR", 9),
@@ -1163,7 +1163,7 @@ def test_lock_removes_requires_python_when_all_versions_fail(
 
     content = (mock_repo.path / "pyproject.toml").read_text()
     assert "requires-python" not in content
-    mock_lock_and_sync.assert_called_once()
+    mock_lock.assert_called_once()
 
 
 # =============================================================================
@@ -1192,7 +1192,7 @@ def test_set_uv_package_false_creates_tool_uv_section_when_absent(
     assert "package = false" in content
 
 
-def test_lock_and_sync_retries_with_package_false_on_multi_top_level_error(
+def test_sync_all_retries_with_package_false_on_multi_top_level_error(
     mock_repo: RepositoryController,
     uv_boost: UvBoost,
 ) -> None:
@@ -1214,14 +1214,14 @@ def test_lock_and_sync_retries_with_package_false_on_multi_top_level_error(
         return CommandResult(cmd=["uv", *[str(a) for a in args]], returncode=0, stdout="", stderr="")
 
     with mock.patch.object(uv_boost.tools.uv, "exec", side_effect=fake_exec):
-        uv_boost._lock_and_sync()  # noqa: SLF001
+        uv_boost._sync_all(python=None)  # noqa: SLF001
 
     content = (mock_repo.path / "pyproject.toml").read_text()
     assert "package = false" in content
     assert sync_call_count == 2  # noqa: PLR2004
 
 
-def test_lock_and_sync_retries_with_package_false_on_missing_module_error(
+def test_sync_all_retries_with_package_false_on_missing_module_error(
     mock_repo: RepositoryController,
     uv_boost: UvBoost,
 ) -> None:
@@ -1243,14 +1243,14 @@ def test_lock_and_sync_retries_with_package_false_on_missing_module_error(
         return CommandResult(cmd=["uv", *[str(a) for a in args]], returncode=0, stdout="", stderr="")
 
     with mock.patch.object(uv_boost.tools.uv, "exec", side_effect=fake_exec):
-        uv_boost._lock_and_sync()  # noqa: SLF001
+        uv_boost._sync_all(python=None)  # noqa: SLF001
 
     content = (mock_repo.path / "pyproject.toml").read_text()
     assert "package = false" in content
     assert sync_call_count == 2  # noqa: PLR2004
 
 
-def test_lock_and_sync_reraises_unrelated_uv_sync_errors(
+def test_sync_all_reraises_unrelated_uv_sync_errors(
     mock_repo: RepositoryController,
     uv_boost: UvBoost,
 ) -> None:
@@ -1267,7 +1267,75 @@ def test_lock_and_sync_reraises_unrelated_uv_sync_errors(
         mock.patch.object(uv_boost.tools.uv, "exec", side_effect=fake_exec),
         pytest.raises(subprocess.CalledProcessError),
     ):
-        uv_boost._lock_and_sync()  # noqa: SLF001
+        uv_boost._sync_all(python=None)  # noqa: SLF001
+
+
+# =============================================================================
+# _SYNC: interpreter fallback (sync failures never change requires-python)
+# =============================================================================
+
+_BUILD_ERROR = subprocess.CalledProcessError(1, ["uv", "sync"], stderr="Failed to build `pycairo==1.29.2`")
+
+
+@dataclass
+class _SyncRecorder:
+    """Records uv calls; `sync --all-groups` succeeds only for the given interpreters."""
+
+    working_pythons: set[str | None]
+    calls: list[tuple[str, ...]]
+
+    def __call__(self, *args: str, **_kwargs: object) -> CommandResult:
+        self.calls.append(args)
+        if args[:2] == ("sync", "--all-groups"):
+            python = args[args.index("--python") + 1] if "--python" in args else None
+            if python not in self.working_pythons:
+                raise _BUILD_ERROR
+        return CommandResult(cmd=["uv", *args], returncode=0, stdout="", stderr="")
+
+
+@pytest.fixture
+def sync_recorder(uv_boost: UvBoost) -> Generator[_SyncRecorder]:
+    recorder = _SyncRecorder(working_pythons={None}, calls=[])
+    with mock.patch.object(uv_boost.tools.uv, "exec", side_effect=recorder):
+        yield recorder
+
+
+def test_sync_succeeds_with_default_python(uv_boost: UvBoost, sync_recorder: _SyncRecorder) -> None:
+    uv_boost._sync()  # noqa: SLF001
+    assert sync_recorder.calls == [("sync", "--all-groups", "--all-extras")]
+
+
+def test_sync_pins_first_working_python(uv_boost: UvBoost, sync_recorder: _SyncRecorder) -> None:
+    sync_recorder.working_pythons = {"3.12"}
+    with patch("pimp_my_repo.core.boosts.uv.uv._MAX_PYTHON_MINOR", 13):
+        uv_boost._sync()  # noqa: SLF001
+    assert ("sync", "--all-groups", "--all-extras", "--python", "3.13") in sync_recorder.calls
+    assert sync_recorder.calls[-1] == ("python", "pin", "3.12")
+
+
+def test_sync_falls_back_to_default_groups(
+    mock_repo: RepositoryController, uv_boost: UvBoost, sync_recorder: _SyncRecorder
+) -> None:
+    pyproject = '[project]\nname = "x"\nrequires-python = ">=3.12,<3.13"\n'
+    mock_repo.write_file("pyproject.toml", pyproject)
+    sync_recorder.working_pythons = set()
+    with (
+        patch("pimp_my_repo.core.boosts.uv.uv._MAX_PYTHON_MINOR", 13),
+        patch("pimp_my_repo.core.boosts.uv.uv._MIN_PYTHON_MINOR", 12),
+    ):
+        uv_boost._sync()  # noqa: SLF001
+    assert sync_recorder.calls[-1] == ("sync",)
+    assert not any(call[:1] == ("python",) for call in sync_recorder.calls)
+    assert (mock_repo.path / "pyproject.toml").read_text() == pyproject
+
+
+def test_lock_with_requires_python_does_not_sync(
+    mock_repo: RepositoryController, uv_boost: UvBoost, sync_recorder: _SyncRecorder
+) -> None:
+    mock_repo.write_file("pyproject.toml", '[project]\nname = "x"\nrequires-python = ">=3.12,<3.13"\n')
+    uv_boost._lock_with_requires_python()  # noqa: SLF001
+    assert sync_recorder.calls == [("lock",)]
+    assert 'requires-python = ">=3.12,<3.13"' in (mock_repo.path / "pyproject.toml").read_text()
 
 
 # =============================================================================

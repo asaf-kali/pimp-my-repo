@@ -76,6 +76,16 @@ uvx pimp-my-repo --ty
 
 ty runs dramatically faster than mypy and catches a different (often broader) set of type errors.
 
+## Strict mode
+
+By default the ruff boost ignores the docstring (`D`) and copyright (`CPY001`) rules, and allows
+`assert` (`S101`) and magic values (`PLR2004`) in tests. These rules mostly add noise to a
+suppression baseline. Pass `--strict` to keep every rule:
+
+```bash
+uvx pimp-my-repo --strict
+```
+
 ## License
 
 This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.

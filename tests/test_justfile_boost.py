@@ -285,6 +285,38 @@ def test_does_not_duplicate_run_var_if_already_defined(
     assert content.count("RUN :=") == 1
 
 
+def test_reuses_existing_uv_run_variable(
+    mock_repo: RepositoryController,
+    patched_justfile_apply: PatchedJustfileApply,
+) -> None:
+    mock_repo.write_file("justfile", 'run := "uv run --no-sync"\n\ninstall:\n    uv sync\n')
+    mock_repo.write_file("pyproject.toml", "[tool.ty]\n")
+    patched_justfile_apply.boost.apply()
+    content = (mock_repo.path / "justfile").read_text()
+    assert "RUN" not in content
+    assert "check-ty:\n    {{ run }} ty check .\n" in content
+
+
+def test_does_not_add_aliased_recipes(
+    mock_repo: RepositoryController,
+    patched_justfile_apply: PatchedJustfileApply,
+) -> None:
+    mock_repo.write_file("uv.lock", "")
+    mock_repo.write_file("pyproject.toml", "[tool.ty]\n")
+    existing = (
+        "install:\n    uv sync\n\n"
+        "install-dev:\n    uv sync --all-extras\n\n"
+        "lock:\n    uv lock\n\n"
+        "lock-check:\n    uv lock --check\n"
+    )
+    mock_repo.write_file("justfile", existing)
+    patched_justfile_apply.boost.apply()
+    added = (mock_repo.path / "justfile").read_text().removeprefix(existing)
+    assert "check-lock" not in added
+    assert "install-all" not in added
+    assert "check-ty:" in added
+
+
 def test_preserves_existing_justfile_content(
     mock_repo: RepositoryController,
     patched_justfile_apply: PatchedJustfileApply,

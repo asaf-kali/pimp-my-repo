@@ -26,6 +26,11 @@ Each boost: configures the tool in `pyproject.toml`, runs it, suppresses all vio
 - Iterates: run `ruff check --output-format=json` → add `# noqa: CODE` → run `ruff format`
 - Syntax error files (JSON `"code": "invalid-syntax"`) → added to `[tool.ruff] extend-exclude`
 - `_UNSUPPRESSIBLE_CODES = {"ERA001"}` — added to ignore list instead of noqa
+- Default (non-`--strict`) config also ignores `D` and `CPY001`, and allows `S101`/`PLR2004` in tests via per-file-ignores
+
+## Uv boost (`uv/uv.py`)
+- Only `uv lock` failures drive the `requires-python` search; sync failures never change `requires-python`
+- Sync fallback: default Python → other interpreters (pinned via `uv python pin`) → default groups only
 
 ## Mypy boost (`mypy.py`)
 - Writes `[tool.mypy] strict = true` to pyproject.toml

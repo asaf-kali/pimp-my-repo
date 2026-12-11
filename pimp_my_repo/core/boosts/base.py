@@ -43,6 +43,10 @@ class Boost(ABC):
         return self.run_config.skip_config
 
     @property
+    def strict(self) -> bool:
+        return self.run_config.strict
+
+    @property
     def repo_path(self) -> Path:
         return self.git.path
 

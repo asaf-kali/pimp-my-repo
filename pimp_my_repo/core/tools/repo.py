@@ -96,15 +96,32 @@ class RepositoryController:
         return result.returncode == 0 and not result.stdout.strip()
 
     def switch_branch(self, branch_name: str) -> None:
-        """Create and switch to a new branch."""
-        # Check if branch exists
+        """Create and switch to a new branch, or resume one that builds on the current HEAD.
+
+        An existing branch is reused only if it contains the current HEAD (e.g. re-running PMR
+        from the branch itself, or from the commit it was created from). A stale branch from an
+        earlier run on a different base is never silently reused.
+        """
+        if self.current_branch() == branch_name:
+            return
         result = self.execute("branch", "--list", branch_name, check=False)
-        if result.stdout.strip():
-            # Branch exists, switch to it
-            self.execute("checkout", branch_name)
-        else:
-            # Create new branch
+        if not result.stdout.strip():
             self.execute("checkout", "-b", branch_name)
+            return
+        if not self._is_ancestor(ancestor="HEAD", descendant=branch_name):
+            msg = (
+                f"Branch '{branch_name}' already exists and is not based on the current HEAD. "
+                f"Delete it (git branch -D {branch_name}) or choose another name with --branch."
+            )
+            raise ValueError(msg)
+        self.execute("checkout", branch_name)
+
+    def current_branch(self) -> str:
+        """Return the current branch name (empty when HEAD is detached)."""
+        return self.execute("branch", "--show-current").stdout.strip()
+
+    def _is_ancestor(self, *, ancestor: str, descendant: str) -> bool:
+        return self.execute("merge-base", "--is-ancestor", ancestor, descendant, check=False).returncode == 0
 
     def get_origin_url(self) -> str:
         """Get the git origin URL."""

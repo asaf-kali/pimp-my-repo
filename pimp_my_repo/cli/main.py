@@ -30,6 +30,14 @@ _LIST_ARG = typer.Option(False, "--list", help="List available boosts and exit")
 _NO_LOG_FILE_ARG = typer.Option(False, "--no-log-file", help="Disable writing logs to file")  # noqa: FBT003
 _SHOW_NOTE_ARG = typer.Option(False, "--show-note", help="Print the post-run note and exit")  # noqa: FBT003
 _TY_ARG = typer.Option(False, "--ty", help="Use ty instead of mypy for type checking")  # noqa: FBT003
+_STRICT_ARG = typer.Option(
+    False,  # noqa: FBT003
+    "--strict",
+    help=(
+        "Keep every ruff rule. By default PMR ignores docstring (D) and copyright (CPY001) rules,"
+        " and allows assert (S101) and magic values (PLR2004) in tests."
+    ),
+)
 _SKIP_CONFIG_ARG = typer.Option(
     False,  # noqa: FBT003
     "--skip-config",
@@ -51,6 +59,7 @@ def run(  # noqa: PLR0917, PLR0913
     show_note: bool = _SHOW_NOTE_ARG,  # noqa: FBT001
     ty: bool = _TY_ARG,  # noqa: FBT001
     skip_config: bool = _SKIP_CONFIG_ARG,  # noqa: FBT001
+    strict: bool = _STRICT_ARG,  # noqa: FBT001
 ) -> None:
     """Apply PMR boosts to a repository."""
     console = Console()
@@ -66,7 +75,7 @@ def run(  # noqa: PLR0917, PLR0913
     _validate_path(repo_path, console)
 
     run_result = run_boosts(
-        run_config=RunConfig(repo_path=repo_path, branch=branch, skip_config=skip_config),
+        run_config=RunConfig(repo_path=repo_path, branch=branch, skip_config=skip_config, strict=strict),
         context=ExecutionContext(boost_classes=boost_classes, console=console, log_to_file=not no_log_file),
     )
     had_failures = _print_summary(run_result.results, console)

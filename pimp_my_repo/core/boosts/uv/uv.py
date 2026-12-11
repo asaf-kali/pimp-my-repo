@@ -60,8 +60,7 @@ class UvBoost(Boost):
         self._ensure_pyproject_exists()
         self._ensure_uv_config_present()
         self._lock_with_requires_python()
-        self.uv.sync_all()
-        logger.info("Venv fully synced")
+        self._sync()
 
     def commit_message(self) -> str:
         """Generate commit message for UV boost."""
@@ -457,9 +456,9 @@ class UvBoost(Boost):
         project_section.pop("requires-python", None)
         self.pyproject.write(pyproject_data)
 
-    def _try_lock_and_sync(self) -> bool:
+    def _try_lock(self) -> bool:
         try:
-            self._lock_and_sync()
+            self._lock()
         except subprocess.CalledProcessError:
             return False
         else:
@@ -481,12 +480,17 @@ class UvBoost(Boost):
         self._write_requires_python(pinned)
 
     def _lock_with_requires_python(self) -> None:
-        """Set requires-python, run uv lock + uv sync --all-groups, searching for a compatible minor."""
+        """Set requires-python and run uv lock, searching for a compatible minor if locking fails.
+
+        Only lock failures drive the search: requires-python is package metadata, and a sync failure
+        (e.g. a dependency without wheels that needs a compiler) says nothing about which Python
+        versions the project supports. Sync failures are handled separately by ``_sync``.
+        """
         pyproject_data = self.pyproject.read()
         project_section: Any = pyproject_data.get("project")
         if isinstance(project_section, dict) and project_section.get("requires-python"):
             self._ensure_upper_bound()
-            if self._try_lock_and_sync():
+            if self._try_lock():
                 return
             logger.info(f"Lock failed with pre-existing requires-python, searching from 3.{_MAX_PYTHON_MINOR} down...")
             self._search_requires_python(skip_minor=None)
@@ -497,20 +501,20 @@ class UvBoost(Boost):
         initial = resolve_requires_python(repo_path=self.tools.repo_path)
         if initial is None:
             logger.debug("No Python version detected, locking without requires-python")
-            self._lock_and_sync()
+            self._lock()
             return
         match = re.match(r">=3\.(\d+)", initial)
         if not match:
             self._write_requires_python(initial)
-            self._lock_and_sync()
+            self._lock()
             return
         detected_minor = int(match.group(1))
         requires_python = f">=3.{detected_minor},<3.{detected_minor + 1}"
         logger.info(f"Setting requires-python = '{requires_python}'")
         self._write_requires_python(requires_python)
-        if self._try_lock_and_sync():
+        if self._try_lock():
             return
-        logger.info(f"Lock+sync failed for '{requires_python}', searching from 3.{_MAX_PYTHON_MINOR} down...")
+        logger.info(f"Lock failed for '{requires_python}', searching from 3.{_MAX_PYTHON_MINOR} down...")
         self._search_requires_python(skip_minor=detected_minor)
 
     def _search_requires_python(self, skip_minor: int | None) -> None:
@@ -520,11 +524,11 @@ class UvBoost(Boost):
             requires_python = f">=3.{minor},<3.{minor + 1}"
             logger.info(f"Trying requires-python = '{requires_python}'")
             self._write_requires_python(requires_python)
-            if self._try_lock_and_sync():
+            if self._try_lock():
                 return
         logger.warning("No compatible requires-python found, removing constraint and locking")
         self._remove_requires_python()
-        self._lock_and_sync()
+        self._lock()
 
     def _strip_native_backend_metadata(self, pyproject_data: TOMLDocument) -> TOMLDocument:
         """Remove pyproject metadata that prevents uv from locking a native-build-backend project.
@@ -628,16 +632,45 @@ class UvBoost(Boost):
 
         return project_tbl
 
-    def _lock_and_sync(self) -> None:
+    def _lock(self) -> None:
         logger.debug("Running uv lock...")
         self.uv.exec("lock")
-        try:
-            self.uv.sync_all()
-        except subprocess.CalledProcessError as e:
-            self._handle_sync_package_error(e)
-        logger.debug("uv lock and sync completed successfully")
 
-    def _handle_sync_package_error(self, e: subprocess.CalledProcessError) -> None:
+    def _sync(self) -> None:
+        """Install all groups and extras, without touching requires-python.
+
+        If syncing with the default interpreter fails (typically a dependency that must be built
+        from source), try other Python versions and pin the first one that works via
+        ``.python-version``. As a last resort, install only the default groups.
+        """
+        if self._try_sync_all(python=None):
+            logger.info("Venv fully synced")
+            return
+        logger.info(f"Sync failed with the default Python, trying 3.{_MAX_PYTHON_MINOR} down...")
+        for minor in range(_MAX_PYTHON_MINOR, _MIN_PYTHON_MINOR - 1, -1):
+            python = f"3.{minor}"
+            if self._try_sync_all(python=python):
+                logger.info(f"Venv fully synced with Python {python}; pinning it in .python-version")
+                self.uv.exec("python", "pin", python)
+                return
+        logger.warning("Could not install all groups and extras; installing default groups only")
+        self.uv.exec("sync")
+
+    def _try_sync_all(self, *, python: str | None) -> bool:
+        try:
+            self._sync_all(python=python)
+        except subprocess.CalledProcessError:
+            return False
+        else:
+            return True
+
+    def _sync_all(self, *, python: str | None) -> None:
+        try:
+            self.uv.sync_all(python=python)
+        except subprocess.CalledProcessError as e:
+            self._handle_sync_package_error(e, python=python)
+
+    def _handle_sync_package_error(self, e: subprocess.CalledProcessError, *, python: str | None) -> None:
         stderr = e.stderr or ""
         if _MULTI_TOP_LEVEL_PACKAGES_MSG in stderr:
             logger.info("Multiple top-level packages detected; setting [tool.uv] package = false and retrying")
@@ -646,7 +679,7 @@ class UvBoost(Boost):
         else:
             raise e
         self._set_uv_package_false()
-        self.uv.sync_all()
+        self.uv.sync_all(python=python)
 
     def _set_uv_package_false(self) -> None:
         pyproject_data = self.pyproject.read()

@@ -232,42 +232,81 @@ def test_url_contains_all_templates(
 
 
 # =============================================================================
-# APPEND GITIGNORE
+# MERGE WITH EXISTING GITIGNORE
 # =============================================================================
 
 
-def test_creates_new_gitignore_when_absent(mock_repo: RepositoryController, gitignore_boost: GitignoreBoost) -> None:
-    gitignore_boost._append_gitignore("*.pyc\n")  # noqa: SLF001
+def test_creates_new_gitignore_when_absent(
+    mock_repo: RepositoryController, patched_gitignore_apply: PatchedGitignoreApply
+) -> None:
+    patched_gitignore_apply.boost.apply()
     content = (mock_repo.path / ".gitignore").read_text()
-    assert _GITIGNORE_HEADER in content
-    assert "*.pyc" in content
+    assert content == f"{_GITIGNORE_HEADER}\n{_FAKE_GITIGNORE}"
 
 
-def test_appends_to_existing_gitignore(mock_repo: RepositoryController, gitignore_boost: GitignoreBoost) -> None:
-    mock_repo.write_file(".gitignore", "*.log\n")
-    gitignore_boost._append_gitignore("*.pyc\n")  # noqa: SLF001
+def test_appends_to_existing_gitignore(
+    mock_repo: RepositoryController, patched_gitignore_apply: PatchedGitignoreApply
+) -> None:
+    mock_repo.write_file(".gitignore", "# My custom rules\n*.log\nbuild/\n")
+    patched_gitignore_apply.boost.apply()
     content = (mock_repo.path / ".gitignore").read_text()
-    assert "*.log" in content
-    assert "*.pyc" in content
-    assert _GITIGNORE_HEADER in content
+    assert content.startswith("# My custom rules\n*.log\nbuild/\n\n")
+    assert f"{_GITIGNORE_HEADER}\n{_FAKE_GITIGNORE}" in content
 
 
-def test_does_not_duplicate_if_header_present(mock_repo: RepositoryController, gitignore_boost: GitignoreBoost) -> None:
+def test_does_not_duplicate_if_header_present(
+    mock_repo: RepositoryController, patched_gitignore_apply: PatchedGitignoreApply
+) -> None:
     existing = f"*.log\n\n{_GITIGNORE_HEADER}\n*.pyc\n"
     mock_repo.write_file(".gitignore", existing)
-    gitignore_boost._append_gitignore("*.new\n")  # noqa: SLF001
-    content = (mock_repo.path / ".gitignore").read_text()
-    assert content.count(_GITIGNORE_HEADER) == 1
-    assert "*.new" not in content
+    patched_gitignore_apply.boost.apply()
+    assert (mock_repo.path / ".gitignore").read_text() == existing
+    patched_gitignore_apply.mock_fetch.assert_not_called()
 
 
-def test_preserves_existing_content(mock_repo: RepositoryController, gitignore_boost: GitignoreBoost) -> None:
-    mock_repo.write_file(".gitignore", "# My custom rules\n*.log\nbuild/\n")
-    gitignore_boost._append_gitignore("*.pyc\n")  # noqa: SLF001
+def test_append_drops_patterns_already_present(
+    mock_repo: RepositoryController, patched_gitignore_apply: PatchedGitignoreApply
+) -> None:
+    mock_repo.write_file(".gitignore", ".venv/\nlocal/\n")
+    patched_gitignore_apply.boost.apply()
     content = (mock_repo.path / ".gitignore").read_text()
-    assert "# My custom rules" in content
-    assert "*.log" in content
-    assert "build/" in content
+    assert content.count(".venv/") == 1
+    assert "*.pyc" in content
+
+
+def test_append_keeps_duplicates_when_existing_has_negations(
+    mock_repo: RepositoryController, patched_gitignore_apply: PatchedGitignoreApply
+) -> None:
+    mock_repo.write_file(".gitignore", ".venv/\n!.venv/keep\n")
+    patched_gitignore_apply.boost.apply()
+    assert (mock_repo.path / ".gitignore").read_text().count(".venv/\n") == 2  # noqa: PLR2004
+
+
+_OLD_BLOCK = (
+    "# Created by https://www.toptal.com/developers/gitignore/api/pycharm,python\n"
+    "# Edit at https://www.toptal.com/developers/gitignore?templates=pycharm,python\n"
+    "*.old\n"
+    "# End of https://www.toptal.com/developers/gitignore/api/pycharm,python\n"
+)
+
+
+def test_replaces_old_gitignore_io_block_in_place(
+    mock_repo: RepositoryController, patched_gitignore_apply: PatchedGitignoreApply
+) -> None:
+    mock_repo.write_file(".gitignore", f"# Custom\nmedia/\n\n{_OLD_BLOCK}/project-file.mp4\n")
+    patched_gitignore_apply.boost.apply()
+    content = (mock_repo.path / ".gitignore").read_text()
+    assert content == f"# Custom\nmedia/\n\n{_GITIGNORE_HEADER}\n{_FAKE_GITIGNORE}/project-file.mp4\n"
+
+
+def test_old_block_templates_are_kept(
+    mock_repo: RepositoryController, patched_gitignore_apply: PatchedGitignoreApply
+) -> None:
+    mock_repo.write_file(".gitignore", _OLD_BLOCK)
+    mock_repo.write_file("pyproject.toml", "")
+    patched_gitignore_apply.boost.apply()
+    templates = patched_gitignore_apply.mock_fetch.call_args.args[0]
+    assert templates == [*_ALWAYS_TEMPLATES, "python", "pycharm"]
 
 
 # =============================================================================
