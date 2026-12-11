@@ -556,6 +556,8 @@ class UvBoost(Boost):
           version, which requires the native toolchain. Replace with a high static placeholder
           so that other packages' lower-bound version constraints (e.g. ``fastparquet>=1.5.0``)
           are satisfied when uv resolves the local project as a dependency.
+        - Other ``dynamic`` fields (e.g. ``license``): without the native backend, the fallback
+          backend (setuptools) can't resolve them and the build fails. They are dropped.
         """
         if "build-system" in pyproject_data:
             logger.info("Removing [build-system] for native build backend (prevents uv from invoking native tools)")
@@ -564,8 +566,14 @@ class UvBoost(Boost):
         if not isinstance(project_section, dict):
             return pyproject_data
         dynamic = list(project_section.get("dynamic", []))
+        if not dynamic:
+            return pyproject_data
+        del project_section["dynamic"]
         if "version" in dynamic:
-            _replace_dynamic_version_with_placeholder(project_section, dynamic)
+            _set_placeholder_version(project_section)
+        dropped = [field for field in dynamic if field != "version"]
+        if dropped:
+            logger.info(f"Dropping dynamic fields the fallback build backend can't resolve: {dropped}")
         return pyproject_data
 
     def _ensure_uv_config_present(self) -> None:
@@ -717,15 +725,10 @@ def _extract_str_kwargs(node: ast.Call) -> dict[str, str]:
     }
 
 
-def _replace_dynamic_version_with_placeholder(project_section: Any, dynamic: list[str]) -> None:  # noqa: ANN401
-    logger.info("Replacing dynamic version with static placeholder for native build backend")
-    dynamic.remove("version")
-    if dynamic:
-        project_section["dynamic"] = dynamic
-    else:
-        del project_section["dynamic"]
+def _set_placeholder_version(project_section: Any) -> None:  # noqa: ANN401
     if project_section.get("version"):
         return
+    logger.info("Replacing dynamic version with static placeholder for native build backend")
     # High placeholder so other packages' lower-bound version constraints are satisfied.
     project_section["version"] = "999.0.0"
 

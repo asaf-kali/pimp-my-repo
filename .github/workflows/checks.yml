@@ -79,7 +79,7 @@ jobs:
           - name: scikit-learn-ty
             args: https://github.com/scikit-learn/scikit-learn.git cc4843ad --ty --skip gitignore
           - name: pandas-ty
-            args: https://github.com/pandas-dev/pandas.git 92796356 --ty --skip gitignore
+            args: https://github.com/pandas-dev/pandas.git ab75e0ff --ty --skip gitignore
     steps:
     - uses: actions/checkout@v6
     - uses: ./.github/actions/setup

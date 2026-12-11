@@ -1414,16 +1414,31 @@ def test_strip_native_backend_metadata_replaces_dynamic_version(
     assert project["version"] == "999.0.0"
 
 
-def test_strip_native_backend_metadata_preserves_other_dynamic_fields(
+def test_strip_native_backend_metadata_drops_other_dynamic_fields(
     mock_repo: RepositoryController,
     uv_boost: UvBoost,
 ) -> None:
-    mock_repo.write_file("pyproject.toml", '[project]\nname = "x"\ndynamic = ["version", "description"]\n')
+    # pandas: setuptools (the fallback backend) can't resolve a dynamic license.
+    mock_repo.write_file("pyproject.toml", '[project]\nname = "x"\ndynamic = ["version", "license"]\n')
     data = uv_boost.tools.pyproject.read()
     result = uv_boost._strip_native_backend_metadata(data)  # noqa: SLF001
     project: Any = result["project"]
-    assert "description" in project["dynamic"]
-    assert "version" not in project["dynamic"]
+    assert "dynamic" not in project
+    assert project["version"] == "999.0.0"
+
+
+def test_strip_native_backend_metadata_drops_dynamic_without_version(
+    mock_repo: RepositoryController,
+    uv_boost: UvBoost,
+) -> None:
+    mock_repo.write_file(
+        "pyproject.toml", '[project]\nname = "x"\nversion = "1.0"\ndynamic = ["license", "description"]\n'
+    )
+    data = uv_boost.tools.pyproject.read()
+    result = uv_boost._strip_native_backend_metadata(data)  # noqa: SLF001
+    project: Any = result["project"]
+    assert "dynamic" not in project
+    assert project["version"] == "1.0"
 
 
 def test_strip_native_backend_metadata_skips_when_version_already_set(
