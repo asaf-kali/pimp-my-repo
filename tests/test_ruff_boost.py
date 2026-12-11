@@ -505,19 +505,19 @@ def _lint_config(boost: RuffBoost, pyproject: str) -> dict[str, Any]:
 
 def test_ruff_config_relaxed_by_default(ruff_boost: RuffBoost) -> None:
     lint = _lint_config(ruff_boost, "[project]\nname = 'test'\n")
-    assert lint["ignore"] == ["ERA001", "RUF100", "COM812", "ISC001", "D", "CPY001"]
-    assert lint["per-file-ignores"] == {"**/tests/**": ["S101", "PLR2004"], "**/test_*.py": ["S101", "PLR2004"]}
+    assert lint["ignore"] == ["COM812", "CPY001", "D", "ERA001", "ISC001", "RUF100"]
+    assert lint["per-file-ignores"] == {"**/tests/**": ["PLR2004", "S101"], "**/test_*.py": ["PLR2004", "S101"]}
 
 
 def test_ruff_config_relaxed_merges_existing_per_file_ignores(ruff_boost: RuffBoost) -> None:
     pyproject = '[tool.ruff.lint.per-file-ignores]\n"**/tests/**" = ["S101", "INP001"]\n'
     lint = _lint_config(ruff_boost, pyproject)
-    assert lint["per-file-ignores"]["**/tests/**"] == ["S101", "INP001", "PLR2004"]
+    assert lint["per-file-ignores"]["**/tests/**"] == ["INP001", "PLR2004", "S101"]
 
 
 def test_ruff_config_strict_keeps_all_rules(strict_ruff_boost: RuffBoost) -> None:
     lint = _lint_config(strict_ruff_boost, "[project]\nname = 'test'\n")
-    assert lint["ignore"] == ["ERA001", "RUF100", "COM812", "ISC001", "D203", "D212"]
+    assert lint["ignore"] == ["COM812", "D203", "D212", "ERA001", "ISC001", "RUF100"]
     assert "per-file-ignores" not in lint
 
 
@@ -730,3 +730,155 @@ def test_commit_message(ruff_boost: RuffBoost) -> None:
 
 def test_get_name() -> None:
     assert RuffBoost.get_name() == "ruff"
+
+
+# ── black / isort replacement ─────────────────────────────────────────────────
+
+_LEGACY_PYPROJECT = """\
+[project]
+name = "test"
+version = "0.1.0"
+
+[project.optional-dependencies]
+fmt = ["isort>=5"]
+
+[dependency-groups]
+lint = ["ruff>=0.15", "black[jupyter]>=24", "mypy"]
+
+[tool.uv]
+dev-dependencies = ["black"]
+
+[tool.black]
+line-length = 120
+
+[tool.isort]
+profile = "black"
+"""
+
+_LEGACY_JUSTFILE = """\
+run := "uv run --no-sync"
+
+format:
+    {{ run }} ruff check --fix
+    {{ run }} black .
+    {{ run }} isort .
+
+check-black:
+    {{ run }} black --check .
+
+check-isort:
+    uv run isort --check-only --diff src tests
+"""
+
+_EXPECTED_JUSTFILE = """\
+run := "uv run --no-sync"
+
+format:
+    {{ run }} ruff check --fix
+    {{ run }} ruff format
+    {{ run }} ruff check --select I --fix
+
+check-black:
+    {{ run }} ruff format --check
+
+check-isort:
+    uv run ruff check --select I
+"""
+
+_LEGACY_PRE_COMMIT = """\
+repos:
+  - repo: https://github.com/psf/black-pre-commit-mirror
+    rev: 24.1.0
+    hooks:
+      - id: black
+
+  - repo: https://github.com/PyCQA/isort
+    rev: 5.13.2
+    hooks:
+      - id: isort
+  - repo: local
+    hooks:
+      - id: check-black
+        entry: "just check-black"
+        language: system
+"""
+
+_EXPECTED_PRE_COMMIT = """\
+repos:
+  - repo: local
+    hooks:
+      - id: check-black
+        entry: "just check-black"
+        language: system
+"""
+
+
+@pytest.fixture
+def patched_legacy_formatters_apply(
+    patched_ruff_apply: PatchedRuffApply, repo_controller: RepositoryController
+) -> PatchedRuffApply:
+    repo_controller.write_file("pyproject.toml", _LEGACY_PYPROJECT)
+    repo_controller.write_file("justfile", _LEGACY_JUSTFILE)
+    repo_controller.write_file(".pre-commit-config.yaml", _LEGACY_PRE_COMMIT)
+    return patched_ruff_apply
+
+
+def test_black_and_isort_dependencies_are_removed(patched_legacy_formatters_apply: PatchedRuffApply) -> None:
+    patched_legacy_formatters_apply.boost.apply()
+
+    calls = [c.args for c in patched_legacy_formatters_apply.mock_uv.call_args_list]
+    assert ("remove", "--no-sync", "--group", "lint", "black") in calls
+    assert ("remove", "--no-sync", "--optional", "fmt", "isort") in calls
+    assert ("remove", "--no-sync", "--dev", "black") in calls
+    assert not any(c[:1] == ("remove",) and "mypy" in c for c in calls)
+
+
+def test_black_and_isort_config_sections_are_removed(
+    patched_legacy_formatters_apply: PatchedRuffApply, repo_controller: RepositoryController
+) -> None:
+    patched_legacy_formatters_apply.boost.apply()
+
+    pyproject = (repo_controller.path / "pyproject.toml").read_text()
+    assert "[tool.black]" not in pyproject
+    assert "[tool.isort]" not in pyproject
+
+
+def test_justfile_black_and_isort_commands_point_at_ruff(
+    patched_legacy_formatters_apply: PatchedRuffApply, repo_controller: RepositoryController
+) -> None:
+    patched_legacy_formatters_apply.boost.apply()
+
+    assert (repo_controller.path / "justfile").read_text() == _EXPECTED_JUSTFILE
+
+
+def test_pre_commit_black_and_isort_repos_are_removed(
+    patched_legacy_formatters_apply: PatchedRuffApply, repo_controller: RepositoryController
+) -> None:
+    patched_legacy_formatters_apply.boost.apply()
+
+    assert (repo_controller.path / ".pre-commit-config.yaml").read_text() == _EXPECTED_PRE_COMMIT
+
+
+def test_legacy_formatters_replacement_is_committed(patched_legacy_formatters_apply: PatchedRuffApply) -> None:
+    patched_legacy_formatters_apply.boost.apply()
+
+    messages = [c.args[0] for c in patched_legacy_formatters_apply.mock_git.call_args_list]
+    assert "🔥 Replace black and isort with ruff" in messages
+
+
+def test_no_legacy_formatters_means_no_replacement_commit(patched_ruff_apply: PatchedRuffApply) -> None:
+    patched_ruff_apply.boost.apply()
+
+    messages = [c.args[0] for c in patched_ruff_apply.mock_git.call_args_list]
+    assert "🔥 Replace black and isort with ruff" not in messages
+
+
+def test_justfile_without_black_or_isort_is_untouched(
+    patched_ruff_apply: PatchedRuffApply, repo_controller: RepositoryController
+) -> None:
+    content = "check-black-magic:\n    echo black isort\n"
+    repo_controller.write_file("justfile", content)
+
+    patched_ruff_apply.boost.apply()
+
+    assert (repo_controller.path / "justfile").read_text() == content

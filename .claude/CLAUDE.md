@@ -11,6 +11,7 @@ Each boost: configures the tool in `pyproject.toml`, runs it, suppresses all vio
 ## Dev workflow
 - `just lint` — format + ruff check + pre-commit
 - `just test` — pytest
+- E2E repos are cloned to `~/.cache/pmr/e2e` (override: `PMR_E2E_DIR`), not tmpfs `/tmp`, so uv hardlinks from its cache. Wiped at session start and after each e2e test (`e2e_cleanup` fixture)
 - `just run-checks` — trigger CI Checks workflow on current branch and follow output; Ctrl+C exits follow.
 - Always run `just lint && just test` before committing.
 
@@ -27,6 +28,7 @@ Each boost: configures the tool in `pyproject.toml`, runs it, suppresses all vio
 - Syntax error files (JSON `"code": "invalid-syntax"`) → added to `[tool.ruff] extend-exclude`
 - `_UNSUPPRESSIBLE_CODES = {"ERA001"}` — added to ignore list instead of noqa
 - `PGH004` on a blanket `# flake8: noqa` / `# ruff: noqa` line → line removed, file added to per-file-ignores `["ALL"]` (inline noqa on that line is read as part of the directive)
+- black/isort are replaced (all modes, `legacy_formatters.py`): deps removed via `uv remove`, `[tool.black]`/`[tool.isort]` dropped, justfile black/isort commands rewritten to ruff (recipe names kept), pre-commit black/isort repos dropped. They'd reformat after ruff and move noqa comments
 - Default (non-`--strict`) config also ignores `D` and `CPY001`, and allows `S101`/`PLR2004` in tests via per-file-ignores
 
 ## Uv boost (`uv/uv.py`)

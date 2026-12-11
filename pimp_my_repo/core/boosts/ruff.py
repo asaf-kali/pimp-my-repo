@@ -9,9 +9,12 @@ from loguru import logger
 from tomlkit import TOMLDocument, array, table
 
 from pimp_my_repo.core.boosts.base import Boost, BoostSkipped
+from pimp_my_repo.core.boosts.legacy_formatters import LegacyFormattersReplacer
 from pimp_my_repo.core.tools.pyproject import PyProjectNotFoundError
 
 if TYPE_CHECKING:
+    from collections.abc import Set as AbstractSet
+
     from pimp_my_repo.core.tools.subprocess import CommandResult
 
 _MAX_RUFF_ITERATIONS = 10
@@ -29,15 +32,15 @@ _RUFF_DEPRECATED_KEY_RE = re.compile(r"^\s+-\s+'([^']+)'\s+->\s+'lint\.[^']+'", 
 _UNSUPPRESSIBLE_CODES: frozenset[str] = frozenset({"ERA001", "RUF100"})
 
 # Always ignored (see _ensure_ruff_config for why each is needed).
-_BASE_IGNORES = ["ERA001", "RUF100", "COM812", "ISC001"]
+_BASE_IGNORES: frozenset[str] = frozenset({"ERA001", "RUF100", "COM812", "ISC001"})
 # Strict mode keeps the docstring rules, so pick one of each conflicting pair explicitly.
-_STRICT_IGNORES = ["D203", "D212"]
+_STRICT_IGNORES: frozenset[str] = frozenset({"D203", "D212"})
 # Default (non-strict) mode: rules that mostly add noise to a suppression baseline.
 # D: docstrings everywhere; CPY001: copyright header in every file.
-_RELAXED_IGNORES = ["D", "CPY001"]
+_RELAXED_IGNORES: frozenset[str] = frozenset({"D", "CPY001"})
 # Default (non-strict) mode: rules that don't fit test code (assert, magic values in assertions).
-_RELAXED_TEST_GLOBS = ["**/tests/**", "**/test_*.py"]
-_RELAXED_TEST_IGNORES = ["S101", "PLR2004"]
+_RELAXED_TEST_GLOBS: frozenset[str] = frozenset({"**/tests/**", "**/test_*.py"})
+_RELAXED_TEST_IGNORES: frozenset[str] = frozenset({"S101", "PLR2004"})
 
 
 class ViolationLocation(NamedTuple):
@@ -77,6 +80,7 @@ class RuffBoost(Boost):
         self.run_suppress_iterations()
 
     def _configure_ruff(self) -> None:
+        self._replace_legacy_formatters()
         if not self.pyproject.is_package_in_deps("ruff"):
             self.uv.add_package(_RUFF_PACKAGE, group="lint")
             self.uv.sync_group("lint")
@@ -86,6 +90,12 @@ class RuffBoost(Boost):
         pyproject_data = self._ensure_ruff_config(pyproject_data)
         self.pyproject.write(pyproject_data)
         self.git.commit("🔧 Configure ruff", no_verify=True)
+
+    def _replace_legacy_formatters(self) -> None:
+        """Replace black/isort with ruff: they reformat after ruff and move noqa comments."""
+        replacer = LegacyFormattersReplacer(repo_path=self.repo_path, pyproject=self.pyproject, uv=self.uv)
+        if replacer.replace():
+            self.git.commit("🔥 Replace black and isort with ruff", no_verify=True)
 
     def commit_message(self) -> str:
         """Generate commit message for Ruff boost."""
@@ -186,7 +196,7 @@ class RuffBoost(Boost):
         # D203, D212 (strict only): incompatible with D211/D213 (ruff picks one but warns; be explicit).
         ignore_array = array()
         ignore_array.multiline(True)  # noqa: FBT003
-        for code in _BASE_IGNORES + (_STRICT_IGNORES if self.strict else _RELAXED_IGNORES):
+        for code in sorted(_BASE_IGNORES | (_STRICT_IGNORES if self.strict else _RELAXED_IGNORES)):
             ignore_array.append(code)
         lint_section["ignore"] = ignore_array
         if not self.strict:
@@ -280,10 +290,10 @@ class RuffBoost(Boost):
         part of the file-level directive, so it can never be suppressed. Moving the exemption to
         config keeps the file fully exempt, as it was. Returns True if any file was converted.
         """
-        converted: list[str] = []
+        converted: set[str] = set()
         for rel_path, row in self._parse_code_locations(output, code=_BLANKET_NOQA_CODE):
             if self._remove_blanket_noqa_line(rel_path, row):
-                converted.append(rel_path)
+                converted.add(rel_path)
         if not converted:
             return False
         logger.info(f"Moving file-level blanket noqa to per-file-ignores: {sorted(converted)}")
@@ -291,7 +301,7 @@ class RuffBoost(Boost):
         tool_section: Any = data.setdefault("tool", table())
         ruff_section: Any = tool_section.setdefault("ruff", table())
         lint_section: Any = ruff_section.setdefault("lint", table())
-        _add_per_file_ignores(lint_section, globs=sorted(converted), codes=["ALL"])
+        _add_per_file_ignores(lint_section, globs=converted, codes={"ALL"})
         self.pyproject.write(data)
         return True
 
@@ -421,11 +431,10 @@ def _merge_noqa(*, raw_line: str, codes: ErrorCodes) -> str:
     return f"{code}  {new_noqa}{eol}"
 
 
-def _add_per_file_ignores(lint_section: Any, *, globs: list[str], codes: list[str]) -> None:  # noqa: ANN401
+def _add_per_file_ignores(lint_section: Any, *, globs: AbstractSet[str], codes: AbstractSet[str]) -> None:  # noqa: ANN401
     """Merge ``codes`` into [tool.ruff.lint.per-file-ignores] for each glob, keeping existing entries."""
     if "per-file-ignores" not in lint_section:
         lint_section["per-file-ignores"] = table()
     per_file: Any = lint_section["per-file-ignores"]
-    for glob in globs:
-        existing = list(per_file.get(glob, []))
-        per_file[glob] = existing + [code for code in codes if code not in existing]
+    for glob in sorted(globs):
+        per_file[glob] = sorted(set(per_file.get(glob, [])) | codes)

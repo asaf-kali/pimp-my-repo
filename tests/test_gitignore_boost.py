@@ -345,3 +345,21 @@ def test_commit_message(gitignore_boost: GitignoreBoost) -> None:
 
 def test_get_name() -> None:
     assert GitignoreBoost.get_name() == "gitignore"
+
+
+@pytest.fixture
+def patched_gitignore_apply_trailing_whitespace(
+    patched_gitignore_apply: PatchedGitignoreApply,
+) -> PatchedGitignoreApply:
+    # gitignore.io's macOS template really contains `Icon\r\r`.
+    patched_gitignore_apply.mock_fetch.return_value = "### macOS ###\nIcon\r\r\n*.pyc   \n"
+    return patched_gitignore_apply
+
+
+def test_generated_content_has_no_trailing_whitespace(
+    mock_repo: RepositoryController, patched_gitignore_apply_trailing_whitespace: PatchedGitignoreApply
+) -> None:
+    patched_gitignore_apply_trailing_whitespace.boost.apply()
+
+    content = (mock_repo.path / ".gitignore").read_bytes()
+    assert content == f"{_GITIGNORE_HEADER}\n### macOS ###\nIcon\n*.pyc\n".encode()

@@ -86,6 +86,15 @@ suppression baseline. Pass `--strict` to keep every rule:
 uvx pimp-my-repo --strict
 ```
 
+## black and isort
+
+Ruff's formatter and import sorting (`I` rules) replace black and isort. Running black or isort after
+ruff would move the `# noqa` comments off the lines ruff reports, so in every mode PMR:
+
+- removes black and isort from your dependencies, and their `[tool.black]` / `[tool.isort]` config;
+- rewrites justfile commands that run them to the ruff equivalents (recipe names stay the same);
+- removes their repos from `.pre-commit-config.yaml`.
+
 ## License
 
 This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.

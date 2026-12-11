@@ -89,7 +89,10 @@ def _merge_gitignore(existing: str | None, generated: str, old_block: re.Match[s
       ``generated``), keeping custom lines before and after it.
     - Otherwise: generated content appended, minus patterns the file already has.
     """
-    block = f"{_GITIGNORE_HEADER}\n{generated.rstrip()}\n"
+    # Strip trailing whitespace: gitignore.io's macOS template has `Icon\r\r`, which
+    # trailing-whitespace hooks rewrite, failing pre-commit on the generated file.
+    cleaned = "\n".join(line.rstrip() for line in generated.rstrip().split("\n"))
+    block = f"{_GITIGNORE_HEADER}\n{cleaned}\n"
     if existing is None:
         return block
     if old_block:
