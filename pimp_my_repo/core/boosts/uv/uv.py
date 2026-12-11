@@ -464,6 +464,16 @@ class UvBoost(Boost):
         else:
             return True
 
+    def _try_lock_and_sync_all(self) -> bool:
+        """Lock and sync everything with the default interpreter; used to validate a PMR-chosen version."""
+        try:
+            self._lock()
+            self._sync_all(python=None)
+        except subprocess.CalledProcessError:
+            return False
+        else:
+            return True
+
     def _ensure_upper_bound(self) -> None:
         """If requires-python is a bare '>=x.y', add the upper bound '<x.(y+1)'."""
         pyproject_data = self.pyproject.read()
@@ -480,11 +490,14 @@ class UvBoost(Boost):
         self._write_requires_python(pinned)
 
     def _lock_with_requires_python(self) -> None:
-        """Set requires-python and run uv lock, searching for a compatible minor if locking fails.
+        """Ensure requires-python is set and the project locks.
 
-        Only lock failures drive the search: requires-python is package metadata, and a sync failure
+        A requires-python the project already declares is kept as long as it locks: a sync failure
         (e.g. a dependency without wheels that needs a compiler) says nothing about which Python
-        versions the project supports. Sync failures are handled separately by ``_sync``.
+        versions the project supports, and is handled separately by ``_sync``.
+
+        When PMR has to choose the version itself (none declared, or the declared one can't lock),
+        a candidate must both lock and sync, so the search skips versions that lack wheels.
         """
         pyproject_data = self.pyproject.read()
         project_section: Any = pyproject_data.get("project")
@@ -512,9 +525,9 @@ class UvBoost(Boost):
         requires_python = f">=3.{detected_minor},<3.{detected_minor + 1}"
         logger.info(f"Setting requires-python = '{requires_python}'")
         self._write_requires_python(requires_python)
-        if self._try_lock():
+        if self._try_lock_and_sync_all():
             return
-        logger.info(f"Lock failed for '{requires_python}', searching from 3.{_MAX_PYTHON_MINOR} down...")
+        logger.info(f"Lock+sync failed for '{requires_python}', searching from 3.{_MAX_PYTHON_MINOR} down...")
         self._search_requires_python(skip_minor=detected_minor)
 
     def _search_requires_python(self, skip_minor: int | None) -> None:
@@ -524,7 +537,7 @@ class UvBoost(Boost):
             requires_python = f">=3.{minor},<3.{minor + 1}"
             logger.info(f"Trying requires-python = '{requires_python}'")
             self._write_requires_python(requires_python)
-            if self._try_lock():
+            if self._try_lock_and_sync_all():
                 return
         logger.warning("No compatible requires-python found, removing constraint and locking")
         self._remove_requires_python()

@@ -1047,8 +1047,8 @@ def mock_resolve_requires_python() -> Generator[mock.MagicMock]:
 
 
 @pytest.fixture
-def mock_try_lock(uv_boost: UvBoost) -> Generator[mock.MagicMock]:
-    with mock.patch.object(uv_boost, "_try_lock", return_value=True) as m:
+def mock_try_lock_and_sync_all(uv_boost: UvBoost) -> Generator[mock.MagicMock]:
+    with mock.patch.object(uv_boost, "_try_lock_and_sync_all", return_value=True) as m:
         yield m
 
 
@@ -1114,28 +1114,28 @@ def test_lock_sets_requires_python_on_first_success(
     mock_repo: RepositoryController,
     uv_boost: UvBoost,
     mock_resolve_requires_python: mock.MagicMock,  # noqa: ARG001
-    mock_try_lock: mock.MagicMock,
+    mock_try_lock_and_sync_all: mock.MagicMock,
 ) -> None:
     mock_repo.write_file("pyproject.toml", '[project]\nname = "x"\n')
-    mock_try_lock.return_value = True
+    mock_try_lock_and_sync_all.return_value = True
 
     uv_boost._lock_with_requires_python()  # noqa: SLF001
 
     content = (mock_repo.path / "pyproject.toml").read_text()
     assert 'requires-python = ">=3.8,<3.9"' in content
-    mock_try_lock.assert_called_once()
+    mock_try_lock_and_sync_all.assert_called_once()
 
 
 def test_lock_searches_down_on_failure(
     mock_repo: RepositoryController,
     uv_boost: UvBoost,
     mock_resolve_requires_python: mock.MagicMock,  # noqa: ARG001
-    mock_try_lock: mock.MagicMock,
+    mock_try_lock_and_sync_all: mock.MagicMock,
 ) -> None:
     mock_repo.write_file("pyproject.toml", '[project]\nname = "x"\n')
     # Detected is 3.8 (from mock_resolve_requires_python), fails.
     # Search from max down: first attempt succeeds.
-    mock_try_lock.side_effect = [False, True]
+    mock_try_lock_and_sync_all.side_effect = [False, True]
 
     with patch("pimp_my_repo.core.boosts.uv.uv._MAX_PYTHON_MINOR", 10):
         uv_boost._lock_with_requires_python()  # noqa: SLF001
@@ -1144,17 +1144,17 @@ def test_lock_searches_down_on_failure(
     # After detected 3.8 fails, searches 3.10 (max) → succeeds
     expected_attempts = 2
     assert 'requires-python = ">=3.10,<3.11"' in content
-    assert mock_try_lock.call_count == expected_attempts
+    assert mock_try_lock_and_sync_all.call_count == expected_attempts
 
 
 def test_lock_removes_requires_python_when_all_versions_fail(
     mock_repo: RepositoryController,
     uv_boost: UvBoost,
     mock_lock: mock.MagicMock,
-    mock_try_lock: mock.MagicMock,
+    mock_try_lock_and_sync_all: mock.MagicMock,
 ) -> None:
     mock_repo.write_file("pyproject.toml", '[project]\nname = "x"\n')
-    mock_try_lock.return_value = False
+    mock_try_lock_and_sync_all.return_value = False
     with (
         patch("pimp_my_repo.core.boosts.uv.uv.resolve_requires_python", return_value=">=3.8"),
         patch("pimp_my_repo.core.boosts.uv.uv._MAX_PYTHON_MINOR", 9),
@@ -1327,6 +1327,27 @@ def test_sync_falls_back_to_default_groups(
     assert sync_recorder.calls[-1] == ("sync",)
     assert not any(call[:1] == ("python",) for call in sync_recorder.calls)
     assert (mock_repo.path / "pyproject.toml").read_text() == pyproject
+
+
+def test_pmr_chosen_requires_python_skips_versions_that_do_not_sync(
+    mock_repo: RepositoryController, uv_boost: UvBoost
+) -> None:
+    """No declared version: a candidate that locks but can't sync (no wheels yet) is skipped."""
+    mock_repo.write_file("pyproject.toml", '[project]\nname = "x"\n')
+
+    def fail_sync_below_313(*args: str, **_kwargs: object) -> CommandResult:
+        is_sync_all = args[:2] == ("sync", "--all-groups")
+        if is_sync_all and ">=3.13" not in (mock_repo.path / "pyproject.toml").read_text():
+            raise _BUILD_ERROR
+        return CommandResult(cmd=["uv", *args], returncode=0, stdout="", stderr="")
+
+    with (
+        patch("pimp_my_repo.core.boosts.uv.uv.resolve_requires_python", return_value=">=3.8"),
+        patch("pimp_my_repo.core.boosts.uv.uv._MAX_PYTHON_MINOR", 14),
+        mock.patch.object(uv_boost.tools.uv, "exec", side_effect=fail_sync_below_313),
+    ):
+        uv_boost._lock_with_requires_python()  # noqa: SLF001
+    assert 'requires-python = ">=3.13,<3.14"' in (mock_repo.path / "pyproject.toml").read_text()
 
 
 def test_lock_with_requires_python_does_not_sync(

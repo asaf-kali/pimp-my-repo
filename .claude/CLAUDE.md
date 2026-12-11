@@ -30,7 +30,7 @@ Each boost: configures the tool in `pyproject.toml`, runs it, suppresses all vio
 - Default (non-`--strict`) config also ignores `D` and `CPY001`, and allows `S101`/`PLR2004` in tests via per-file-ignores
 
 ## Uv boost (`uv/uv.py`)
-- Only `uv lock` failures drive the `requires-python` search; sync failures never change `requires-python`
+- A declared `requires-python` that locks is kept; sync failures never change it. When PMR picks the version (none declared, or declared one can't lock), candidates must lock AND sync
 - Sync fallback: default Python → other interpreters (pinned via `uv python pin`) → default groups only
 
 ## Mypy boost (`mypy.py`)
