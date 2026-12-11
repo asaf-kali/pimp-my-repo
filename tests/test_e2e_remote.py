@@ -4,7 +4,7 @@ import pytest
 
 from tests.e2e_utils import run_e2e_test, setup_remote_repo
 
-pytestmark = pytest.mark.e2e_remote
+pytestmark = [pytest.mark.e2e_remote, pytest.mark.usefixtures("e2e_cleanup")]
 
 
 def test_remote_repo(e2e_url: str, e2e_rev: str | None, e2e_pmr_args: list[str]) -> None:
