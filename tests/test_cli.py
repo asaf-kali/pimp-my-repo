@@ -304,3 +304,14 @@ def test_skip_config_defaults_to_false(
     _cli_runner.invoke(app, ["--path", str(mock_repo.path)])
     _, kwargs = patched_run_boosts_skipped.call_args
     assert kwargs["run_config"].skip_config is False
+
+
+def test_strict_flag_via_cli_runner(
+    mock_repo: RepositoryController,
+    patched_run_boosts_skipped: MagicMock,
+) -> None:
+    """--strict is forwarded to run_config.strict (default False)."""
+    _cli_runner.invoke(app, ["--path", str(mock_repo.path)])
+    assert patched_run_boosts_skipped.call_args.kwargs["run_config"].strict is False
+    _cli_runner.invoke(app, ["--path", str(mock_repo.path), "--strict"])
+    assert patched_run_boosts_skipped.call_args.kwargs["run_config"].strict is True

@@ -67,9 +67,13 @@ jobs:
             args: https://github.com/django/django.git edd89978 --skip gitignore
           - name: scikit-learn
             args: https://github.com/scikit-learn/scikit-learn.git cc4843ad --skip gitignore
+          - name: codenames
+            args: https://github.com/asaf-kali/codenames.git 55b3c232
           # ty cases
           - name: cavity-design
             args: https://github.com/mkali-weizmann/cavity-design.git ea21f1c7 --ty --skip gitignore
+          - name: codenames-solvers-ty
+            args: https://github.com/asaf-kali/codenames-solvers.git 47da7c8e --ty
           - name: django-ty
             args: https://github.com/django/django.git edd89978 --ty --skip gitignore
           - name: scikit-learn-ty

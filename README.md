@@ -76,6 +76,25 @@ uvx pimp-my-repo --ty
 
 ty runs dramatically faster than mypy and catches a different (often broader) set of type errors.
 
+## Strict mode
+
+By default the ruff boost ignores the docstring (`D`) and copyright (`CPY001`) rules, and allows
+`assert` (`S101`) and magic values (`PLR2004`) in tests. These rules mostly add noise to a
+suppression baseline. Pass `--strict` to keep every rule:
+
+```bash
+uvx pimp-my-repo --strict
+```
+
+## black and isort
+
+Ruff's formatter and import sorting (`I` rules) replace black and isort. Running black or isort after
+ruff would move the `# noqa` comments off the lines ruff reports, so in every mode PMR:
+
+- removes black and isort from your dependencies, and their `[tool.black]` / `[tool.isort]` config;
+- rewrites justfile commands that run them to the ruff equivalents (recipe names stay the same);
+- removes their repos from `.pre-commit-config.yaml`.
+
 ## License
 
 This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.

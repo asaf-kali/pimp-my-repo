@@ -14,6 +14,7 @@ from loguru import logger
 from pimp_my_repo.core.tools.boost_tools import BoostTools
 from pimp_my_repo.core.tools.repo import RepositoryController
 from pimp_my_repo.core.tools.subprocess import run_command
+from tests.e2e_utils import remove_e2e_dir
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -33,6 +34,19 @@ def configure_logging() -> None:
 
 if TYPE_CHECKING:
     from collections.abc import Generator
+
+
+@pytest.fixture(scope="session", autouse=True)
+def clean_e2e_dir_on_start() -> None:
+    """Remove leftovers from earlier runs (e.g. a run that was killed before its cleanup)."""
+    remove_e2e_dir()
+
+
+@pytest.fixture
+def e2e_cleanup() -> Generator[None]:
+    """Delete the e2e working directory after the test, pass or fail."""
+    yield
+    remove_e2e_dir()
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:

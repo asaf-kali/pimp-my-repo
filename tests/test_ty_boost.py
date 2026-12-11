@@ -409,6 +409,25 @@ def test_apply_excludes_io_error_files(
     assert "exclude" in content
 
 
+def test_apply_excludes_whole_notebook_for_cell_violations(
+    mock_repo: RepositoryController,
+    patched_ty_apply: PatchedTyApply,
+    fail_result: SubprocessResultFactory,
+    ok_result: SubprocessResultFactory,
+) -> None:
+    patched_ty_apply.mock_check.side_effect = [
+        fail_result(
+            "play/my nb.ipynb:cell 1:4:6: error[import-not-found] Cannot resolve imported module `x`\n"
+            "play/my nb.ipynb:cell 5:1:30: error[missing-module-member] Module `y` has no member `z`\n"
+        ),
+        *([ok_result()] * _TY_STABILITY_RUNS),
+    ]
+    patched_ty_apply.boost.apply()
+    content = (mock_repo.path / "pyproject.toml").read_text()
+    assert 'exclude = ["play/my\\\\ nb.ipynb"]' in content
+    assert "cell" not in content
+
+
 # =============================================================================
 # RUFF INTEGRATION
 # =============================================================================

@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 
 _MAX_TY_ITERATIONS = 10
 _TY_STABILITY_RUNS = 3  # extra runs after iterations to catch nondeterministic ty violations
-_TY_PACKAGE = "ty>=0.0.1,<0.1"  # upper-bound: bump after validating new minor
+_TY_PACKAGE = "ty>=1.4,<2"  # upper-bound: bump after validating new major
 
 # Parses concise output: "path:line:col: error[rule-name] message"
 # (?::\d+)* handles optional col / end-line / end-col segments
@@ -28,6 +28,9 @@ _TY_VIOLATION_RE = re.compile(
 _TY_IO_ERROR_RE = re.compile(r"^(?P<path>[^\n:]+): error\[io\]", re.MULTILINE)
 
 _TY_IGNORE_RE = re.compile(r"#\s*ty:\s*ignore(?:\[([^\]]*)\])?")
+
+# ty reports notebook diagnostics as "path.ipynb:cell N:line:col"; the cell part is not a file.
+_NOTEBOOK_CELL_SUFFIX_RE = re.compile(r"(\.ipynb):cell \d+$")
 
 _UNUSED_IGNORE_CODE = "unused-ignore-comment"
 _INVALID_SYNTAX_CODE = "invalid-syntax"
@@ -154,7 +157,8 @@ class TyBoost(Boost):
             ty_section["src"] = table()
         src_section: Any = ty_section["src"]
         existing: list[str] = list(src_section.get("exclude", []))
-        new_paths = sorted(_escape_ty_glob(p) for p in paths if _escape_ty_glob(p) not in existing)
+        globs = {_escape_ty_glob(_strip_notebook_cell(p)) for p in paths}
+        new_paths = sorted(g for g in globs if g not in existing)
         if not new_paths:
             return
         logger.info(f"Excluding {len(new_paths)} file(s) from ty: {new_paths}")
@@ -222,6 +226,13 @@ class TyBoost(Boost):
 
         violations = self._parse_ty_output(stdout)
 
+        # Notebooks can't take inline comments (they are JSON); exclude the whole notebook.
+        notebook_violations = {loc for loc in violations if _is_notebook_path(loc.filepath)}
+        if notebook_violations:
+            self._add_ty_excludes({loc.filepath for loc in notebook_violations})
+            violations = {loc: codes for loc, codes in violations.items() if loc not in notebook_violations}
+            acted = True
+
         # Files with invalid-syntax cannot have inline suppression; exclude them instead.
         syntax_error_files = {loc.filepath for loc, codes in violations.items() if _INVALID_SYNTAX_CODE in codes}
         if syntax_error_files:
@@ -276,6 +287,15 @@ class TyBoost(Boost):
             consecutive_passes += 1
             if consecutive_passes >= _TY_STABILITY_RUNS:
                 break
+
+
+def _strip_notebook_cell(path: str) -> str:
+    """Map a notebook cell location ("nb.ipynb:cell 3") to the notebook file path."""
+    return _NOTEBOOK_CELL_SUFFIX_RE.sub(r"\1", path)
+
+
+def _is_notebook_path(path: str) -> bool:
+    return _strip_notebook_cell(path).endswith(".ipynb")
 
 
 def _escape_ty_glob(path: str) -> str:

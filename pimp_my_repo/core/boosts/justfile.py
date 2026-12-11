@@ -1,6 +1,7 @@
 """Justfile boost implementation."""
 
 import platform
+import re
 import shutil
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -28,7 +29,11 @@ _INSTALL_COMMANDS_BY_OS: dict[str, list[list[str]]] = {
     ],
 }
 
-_RUN_VAR = 'RUN := "uv run"'
+_RUN_VAR_NAME = "RUN"
+_RUN_VAR = f'{_RUN_VAR_NAME} := "uv run"'
+_RUN_PLACEHOLDER = "{{ RUN }}"
+# An existing variable holding a `uv run` prefix, e.g. `run := "uv run --no-sync"`.
+_EXISTING_RUN_VAR_RE = re.compile(r"""^(?P<name>[A-Za-z_][A-Za-z0-9_-]*)\s*:=\s*["']uv run\b""", re.MULTILINE)
 
 _RECIPE_INSTALL = "install: install-dev lint\n"
 _RECIPE_INSTALL_NO_LINT = "install: install-dev\n"
@@ -152,9 +157,10 @@ def _install_section(*, config: _JustfileConfig) -> _RecipeSection | None:
     recipes: list[str] = []
     if "install" not in existing:
         recipes.append(_RECIPE_INSTALL if config.has_ruff else _RECIPE_INSTALL_NO_LINT)
-    if "install-all" not in existing:
-        recipes.append(_RECIPE_INSTALL_ALL)
+    # install-all only exists to back PMR's install-dev; don't add it next to a user's own install-dev.
     if "install-dev" not in existing:
+        if "install-all" not in existing:
+            recipes.append(_RECIPE_INSTALL_ALL)
         recipes.append(_RECIPE_INSTALL_DEV if config.has_precommit else _RECIPE_INSTALL_DEV_NO_PRECOMMIT)
     return _RecipeSection(header="# Install", recipes=recipes) if recipes else None
 
@@ -166,7 +172,7 @@ def _lock_section(*, config: _JustfileConfig) -> _RecipeSection | None:
     recipes: list[str] = []
     if "lock" not in existing:
         recipes.append(_RECIPE_LOCK)
-    if "check-lock" not in existing:
+    if not _has_recipe(existing, "check-lock"):
         recipes.append(_RECIPE_CHECK_LOCK)
     return _RecipeSection(header="# Lock", recipes=recipes) if recipes else None
 
@@ -178,13 +184,19 @@ def _lint_section(*, config: _JustfileConfig) -> _RecipeSection | None:
         recipes.append(_RECIPE_FORMAT)
     if config.has_ruff and "lint" not in existing:
         recipes.append(_RECIPE_LINT_WITH_PRECOMMIT if config.pmr_manages_precommit else _RECIPE_LINT_NO_PRECOMMIT)
-    if config.has_ruff and "check-ruff" not in existing:
+    if config.has_ruff and not _has_recipe(existing, "check-ruff"):
         recipes.append(_RECIPE_CHECK_RUFF)
-    if config.has_mypy and "check-mypy" not in existing:
+    if config.has_mypy and not _has_recipe(existing, "check-mypy"):
         recipes.append(_RECIPE_CHECK_MYPY)
-    if config.has_ty and "check-ty" not in existing:
+    if config.has_ty and not _has_recipe(existing, "check-ty"):
         recipes.append(_RECIPE_CHECK_TY)
     return _RecipeSection(header="# Lint", recipes=recipes) if recipes else None
+
+
+def _has_recipe(existing: set[str], name: str) -> bool:
+    """Return True if ``name`` or its word-swapped alias (``check-lock`` / ``lock-check``) exists."""
+    first, sep, rest = name.partition("-")
+    return name in existing or (bool(sep) and f"{rest}-{first}" in existing)
 
 
 def _select_sections(*, config: _JustfileConfig) -> list[_RecipeSection]:
@@ -205,14 +217,17 @@ def _build_content(*, config: _JustfileConfig) -> str | None:
         return None
 
     sections_text = "\n".join(_render_section(s) for s in sections)
-    needs_run_var = "{{ RUN }}" in sections_text
+    needs_run_var = _RUN_PLACEHOLDER in sections_text
 
     if config.existing_path is None:
         header = (_RUN_VAR + "\n\n") if needs_run_var else ""
         return header + sections_text
 
     existing = config.existing_path.read_text(encoding="utf-8")
-    run_defined = "RUN :=" in existing
+    run_var = _EXISTING_RUN_VAR_RE.search(existing)
+    if run_var:
+        sections_text = sections_text.replace(_RUN_PLACEHOLDER, f"{{{{ {run_var.group('name')} }}}}")
+    run_defined = run_var is not None or f"{_RUN_VAR_NAME} :=" in existing
     var_prefix = (_RUN_VAR + "\n\n") if (needs_run_var and not run_defined) else ""
     sep = "\n" if existing.endswith("\n") else "\n\n"
     return existing + sep + var_prefix + sections_text
