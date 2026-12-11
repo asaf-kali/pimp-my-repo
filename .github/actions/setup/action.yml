@@ -13,4 +13,4 @@ runs:
       version: "latest"
       enable-cache: true
 
-  - uses: extractions/setup-just@v3
+  - uses: extractions/setup-just@v4

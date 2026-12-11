@@ -30,14 +30,14 @@ jobs:
     - run: just cover-xml
     - name: Upload coverage reports to Codecov
       continue-on-error: true
-      uses: codecov/codecov-action@v5
+      uses: codecov/codecov-action@v7
       with:
         token: ${{ secrets.CODECOV_TOKEN }}
         slug: asaf-kali/pimp-my-repo
     - name: Upload test results to Codecov
       if: ${{ !cancelled() }}
       continue-on-error: true
-      uses: codecov/codecov-action@v5
+      uses: codecov/codecov-action@v7
       with:
         token: ${{ secrets.CODECOV_TOKEN }}
         report_type: test_results
@@ -88,7 +88,7 @@ jobs:
       run: just test-e2e ${{ matrix.args }}
     - name: Upload PMR logs
       if: always()
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v7
       with:
         name: pmr-logs-${{ strategy.job-index }}
         path: ~/.local/state/pmr/*.log
