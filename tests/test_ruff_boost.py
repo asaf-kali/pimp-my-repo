@@ -645,6 +645,36 @@ def test_excludes_syntax_error_file_in_pyproject(
     assert "src/bad.py" in content
 
 
+@pytest.mark.parametrize("directive", ["# flake8: noqa", "# ruff: noqa", "# flake8: noqa  # noqa: PGH004"])
+def test_blanket_file_noqa_moves_to_per_file_ignores(
+    mock_repo: RepositoryController,
+    patched_ruff_apply: PatchedRuffApply,
+    fail_result: SubprocessResultFactory,
+    ok_result: SubprocessResultFactory,
+    directive: str,
+) -> None:
+    mock_repo.write_file("videos/scene.py", f"{directive}\nfrom manim import *\n")
+    pgh004 = {"filename": str(mock_repo.path / "videos/scene.py"), "code": "PGH004", "location": {"row": 1}}
+    patched_ruff_apply.mock_check.side_effect = [fail_result(json.dumps([{**pgh004, "noqa_row": 1}])), ok_result()]
+    patched_ruff_apply.boost.apply()
+    assert (mock_repo.path / "videos/scene.py").read_text() == "from manim import *\n"
+    assert '"videos/scene.py" = ["ALL"]' in (mock_repo.path / "pyproject.toml").read_text()
+
+
+def test_pgh004_with_codes_is_suppressed_inline(
+    mock_repo: RepositoryController,
+    patched_ruff_apply: PatchedRuffApply,
+    fail_result: SubprocessResultFactory,
+    ok_result: SubprocessResultFactory,
+) -> None:
+    mock_repo.write_file("src/a.py", "x = 1  # noqa\n")
+    pgh004 = {"filename": "src/a.py", "code": "PGH004", "location": {"row": 1}, "noqa_row": 1}
+    patched_ruff_apply.mock_check.side_effect = [fail_result(json.dumps([pgh004])), ok_result()]
+    patched_ruff_apply.boost.apply()
+    assert "PGH004" in (mock_repo.path / "src/a.py").read_text()
+    assert '"src/a.py"' not in (mock_repo.path / "pyproject.toml").read_text()
+
+
 # =============================================================================
 # SKIP CONFIG
 # =============================================================================

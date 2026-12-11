@@ -26,6 +26,7 @@ Each boost: configures the tool in `pyproject.toml`, runs it, suppresses all vio
 - Iterates: run `ruff check --output-format=json` → add `# noqa: CODE` → run `ruff format`
 - Syntax error files (JSON `"code": "invalid-syntax"`) → added to `[tool.ruff] extend-exclude`
 - `_UNSUPPRESSIBLE_CODES = {"ERA001"}` — added to ignore list instead of noqa
+- `PGH004` on a blanket `# flake8: noqa` / `# ruff: noqa` line → line removed, file added to per-file-ignores `["ALL"]` (inline noqa on that line is read as part of the directive)
 - Default (non-`--strict`) config also ignores `D` and `CPY001`, and allows `S101`/`PLR2004` in tests via per-file-ignores
 
 ## Uv boost (`uv/uv.py`)

@@ -59,6 +59,10 @@ _NOQA_RE = re.compile(r"#\s*noqa\b\s*:?\s*([^#\n]*)", re.IGNORECASE)
 # Matches valid ruff rule codes: 1-4 uppercase letters followed by digits.
 _RUFF_CODE_RE = re.compile(r"\b([A-Z]{1,4}\d+)\b")
 _TYPE_IGNORE_RE = re.compile(r"# type: ignore(?:\[([^\]]*)\])?")
+# A file-level blanket exemption with no rule codes, e.g. `# flake8: noqa` or `# ruff: noqa`,
+# optionally followed by another comment (such as a previously added `# no-qa: PGH004`).
+_BLANKET_FILE_NOQA_RE = re.compile(r"^\s*#\s*(?:flake8|ruff)\s*:\s*noqa\s*(?:#.*)?$", re.IGNORECASE)
+_BLANKET_NOQA_CODE = "PGH004"
 
 
 class RuffBoost(Boost):
@@ -256,6 +260,8 @@ class RuffBoost(Boost):
             logger.info("ruff check passed with no violations")
             return False
 
+        if self._convert_blanket_file_noqa(result.stdout):
+            return True
         excluded = self._exclude_syntax_error_files(result.stdout)
         violations = self._parse_ruff_output(result)
         if not violations and not excluded:
@@ -266,6 +272,60 @@ class RuffBoost(Boost):
             logger.info(f"Found {len(violations)} violations, applying noqa comments...")
             self._apply_noqa(violations)
         return True
+
+    def _convert_blanket_file_noqa(self, output: str) -> bool:
+        """Replace file-level `# flake8: noqa` / `# ruff: noqa` lines with per-file-ignores = ["ALL"].
+
+        Ruff flags these with PGH004, and an inline `# no-qa: PGH004` on the same line is read as
+        part of the file-level directive, so it can never be suppressed. Moving the exemption to
+        config keeps the file fully exempt, as it was. Returns True if any file was converted.
+        """
+        converted: list[str] = []
+        for rel_path, row in self._parse_code_locations(output, code=_BLANKET_NOQA_CODE):
+            if self._remove_blanket_noqa_line(rel_path, row):
+                converted.append(rel_path)
+        if not converted:
+            return False
+        logger.info(f"Moving file-level blanket noqa to per-file-ignores: {sorted(converted)}")
+        data = self.pyproject.read()
+        tool_section: Any = data.setdefault("tool", table())
+        ruff_section: Any = tool_section.setdefault("ruff", table())
+        lint_section: Any = ruff_section.setdefault("lint", table())
+        _add_per_file_ignores(lint_section, globs=sorted(converted), codes=["ALL"])
+        self.pyproject.write(data)
+        return True
+
+    def _remove_blanket_noqa_line(self, rel_path: str, row: int) -> bool:
+        full_path = self.repo_path / rel_path
+        if not full_path.exists():
+            return False
+        lines = full_path.read_text(encoding="utf-8").splitlines(keepends=True)
+        if not 0 < row <= len(lines) or not _BLANKET_FILE_NOQA_RE.match(lines[row - 1]):
+            return False
+        del lines[row - 1]
+        full_path.write_text("".join(lines), encoding="utf-8")
+        return True
+
+    def _parse_code_locations(self, output: str, *, code: str) -> list[tuple[str, int]]:
+        """Return (relative path, row) for each violation of ``code`` in ruff JSON output."""
+        try:
+            raw_violations = json.loads(output)
+        except json.JSONDecodeError, ValueError:
+            return []
+        locations: list[tuple[str, int]] = []
+        for v in raw_violations:
+            if v.get("code") != code:
+                continue
+            row = (v.get("location") or {}).get("row")
+            if isinstance(row, int):
+                locations.append((self._relative_path(v.get("filename", "")), row))
+        return locations
+
+    def _relative_path(self, abs_path: str) -> str:
+        try:
+            return str(Path(abs_path).relative_to(self.repo_path))
+        except ValueError:
+            return abs_path
 
     def _parse_syntax_error_files(self, output: str) -> set[str]:
         """Extract relative paths of files with syntax errors from ruff JSON output."""
